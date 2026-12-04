@@ -12,19 +12,19 @@ The Claude provider has a **Usage URL** setting (`usageUrl`). When Claude runs t
 
 - `packages/contracts/src/settings.ts` (`ClaudeSettings.usageUrl`)
 - `apps/server/src/provider/claudeUsageLimits.ts` (`fetchClaudeGatewayUsage`, `withGatewayModelScoped`)
-- `apps/server/src/provider/ClaudeProvider.ts`, `Drivers/ClaudeDriver.ts`, `Drivers/ClaudeSkills.ts`
+- `apps/server/src/provider/ClaudeProvider.ts` (`claudeGatewayUsageRequest`), `Drivers/ClaudeDriver.ts` (both `checkProvider` and upstream's usage-only `checkUsageLimits` read the gateway first), `Drivers/ClaudeSkills.ts`
 
 ### Usage card in thread details
 
 The card shows the profile name in its accent colour (click to open or close the usage panel above the composer), a refresh button, and bars that fill as quota is **used** (upstream shows % left), with the reset time next to each value. Window labels are shortened (`Weekly · Fable` → `Fable`). Upstream's shared-pool rows (`PoolRow`) are kept as upstream wrote them.
 
-- `apps/web/src/components/chat/ThreadDetailsUsage.tsx`: rebuilt on top of upstream's version in the Nov 2026 merge. Take upstream's file, then put back the header, `color`, `detail`, `compactWindowLabel` and the used-% `LimitRow`.
+- `apps/web/src/components/chat/ThreadDetailsUsage.tsx`: rebuilt on top of upstream's version in the Nov and Dec 2026 merges. Take upstream's file, then put back the header, `color`, `detail`, `compactWindowLabel` and the used-% `LimitRow`.
 - `apps/web/src/components/usage/UsageLimits.tsx`: "% used" instead of "% left", `shortWindowLabel`
 - `apps/web/src/components/chat/useUsageLimitsPanel.ts` (`toggle`), `ChatView.tsx` (passes `environmentId` and `onToggleLimits`)
 
 ### Usage refresh
 
-- **Refresh button:** `refreshProviders` with `{ instanceId, usage: true }` refetches one instance's limits (`packages/contracts/src/rpc.ts`, `apps/server/src/ws.ts`, `snapshot.refreshUsage` in `ClaudeProvider.ts`).
+- **Refresh button:** calls upstream's `refreshProviders` with `{ instanceId, limitsOnly: true }`, which refetches one instance's limits. Our own `usage` flag was dropped in the Dec 2026 merge.
 - **Scheduler:** usage refreshes as turns start and settle (`apps/server/src/provider/usageRefreshScheduler.ts`, hooked in `orchestration-v2/ProviderEventIngestor.ts`).
 
 ### Remember last model per project
