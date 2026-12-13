@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -272,32 +272,55 @@ export function withGatewayModelScoped(body: object): object {
   return modelScoped.length > 0 ? { ...body, model_scoped: modelScoped } : body;
 }
 
-/** A gateway's usage endpoint, called with the same bearer token the CLI sends it. */
-export const fetchClaudeGatewayUsage = Effect.fn("fetchClaudeGatewayUsage")(
-  function* (input: { readonly url: string; readonly token: string; readonly checkedAt: string }) {
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
+const GATEWAY_USAGE_TIMEOUT = "10 seconds";
+
+/**
+ * A gateway's usage endpoint, called with the same bearer token the CLI sends it.
+ * Failures come back as unavailable limits naming the problem, so a wrong Usage URL
+ * does not read as "no subscription limits".
+ */
+export const fetchClaudeGatewayUsage = Effect.fn("fetchClaudeGatewayUsage")(function* (input: {
+  readonly url: string;
+  readonly token: string;
+  readonly checkedAt: string;
+}) {
+  const failed = (message: string) =>
+    makeUnavailableUsageLimits({ checkedAt: input.checkedAt, reason: "probeFailed", message });
+  const host = URL.parse(input.url)?.host ?? input.url;
+  const client = yield* HttpClient.HttpClient;
+  const result = yield* client
+    .execute(
       HttpClientRequest.get(input.url).pipe(
         HttpClientRequest.setHeaders({
           authorization: `Bearer ${input.token}`,
           accept: "application/json",
         }),
       ),
+    )
+    .pipe(Effect.timeout(GATEWAY_USAGE_TIMEOUT), Effect.result);
+  if (result._tag === "Failure") {
+    return failed(`Could not reach the Usage URL (${host}).`);
+  }
+  const response = result.success;
+  if (response.status < 200 || response.status >= 300) {
+    return failed(
+      `The Usage URL (${host}) returned HTTP ${response.status}. Check Settings → Claude → Usage URL.`,
     );
-    const body = yield* HttpClientResponse.filterStatusOk(response).pipe(
-      Effect.flatMap((ok) => ok.json),
-    );
-    if (!body || typeof body !== "object") return undefined;
-    return claudeUsageResponseToLimits({
-      response: {
-        rate_limits_available: true,
-        rate_limits: withGatewayModelScoped(body) as NonNullable<
-          SDKControlGetUsageResponse["rate_limits"]
-        >,
-      },
-      checkedAt: input.checkedAt,
-    }).limits;
-  },
-  Effect.timeout("10 seconds"),
-  Effect.orElseSucceed((): ServerProviderUsageLimits | undefined => undefined),
-);
+  }
+  const body: unknown = yield* response.json.pipe(
+    Effect.timeout(GATEWAY_USAGE_TIMEOUT),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return failed(`The Usage URL (${host}) did not return a JSON object.`);
+  }
+  return claudeUsageResponseToLimits({
+    response: {
+      rate_limits_available: true,
+      rate_limits: withGatewayModelScoped(body) as NonNullable<
+        SDKControlGetUsageResponse["rate_limits"]
+      >,
+    },
+    checkedAt: input.checkedAt,
+  }).limits;
+});

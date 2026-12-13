@@ -1,8 +1,12 @@
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   claudeRateLimitEventToUpdate,
   claudeUsageResponseToLimits,
+  fetchClaudeGatewayUsage,
   withGatewayModelScoped,
 } from "./claudeUsageLimits.ts";
 
@@ -309,4 +313,57 @@ describe("claudeRateLimitEventToUpdate", () => {
       ],
     });
   });
+});
+
+describe("fetchClaudeGatewayUsage", () => {
+  const fetchWith = (
+    respond: (request: Parameters<Parameters<typeof HttpClient.make>[0]>[0]) => Response,
+  ) =>
+    fetchClaudeGatewayUsage({
+      url: "https://gateway.example.com/api/usage",
+      token: "secret",
+      checkedAt,
+    }).pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, respond(request))),
+        ),
+      ),
+    );
+
+  effectIt.effect("sends the bearer token and maps the gateway's windows", () =>
+    Effect.gen(function* () {
+      let authorization: string | undefined;
+      const limits = yield* fetchWith((request) => {
+        authorization = request.headers.authorization;
+        return Response.json({
+          five_hour: { utilization: 35, resets_at: "2026-07-18T14:00:00.000Z" },
+          seven_day: { utilization: 37, resets_at: "2026-07-24T17:00:00.000Z" },
+          seven_day_fable: { utilization: 23, resets_at: "2026-07-24T17:00:00.000Z" },
+        });
+      });
+      expect(authorization).toBe("Bearer secret");
+      expect(limits.unavailable).toBeUndefined();
+      expect(limits.windows.map((window) => window.usedPercent)).toEqual([35, 37, 23]);
+    }),
+  );
+
+  effectIt.effect("names the HTTP status instead of reading as no subscription limits", () =>
+    Effect.gen(function* () {
+      const limits = yield* fetchWith(() => new Response("not found", { status: 404 }));
+      expect(limits.windows).toEqual([]);
+      expect(limits.unavailable?.reason).toBe("probeFailed");
+      expect(limits.unavailable?.message).toContain("HTTP 404");
+      expect(limits.unavailable?.message).toContain("gateway.example.com");
+    }),
+  );
+
+  effectIt.effect("reports a body that is not a JSON object", () =>
+    Effect.gen(function* () {
+      const limits = yield* fetchWith(() => new Response("<html></html>", { status: 200 }));
+      expect(limits.unavailable?.reason).toBe("probeFailed");
+      expect(limits.unavailable?.message).toContain("did not return a JSON object");
+    }),
+  );
 });
