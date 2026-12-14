@@ -15,7 +15,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { ChevronsUpDownIcon, RefreshCwIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
@@ -27,12 +27,14 @@ import { barColor, shortWindowLabel } from "../usage/UsageLimits";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -49,7 +51,6 @@ const PACE_LABEL: Record<LimitPace, string> = {
 };
 
 export interface ThreadDetailsUsageInput {
-  readonly environmentId: EnvironmentId;
   /** Shows or hides the full usage panel above the composer. */
   readonly onToggleLimits?: (() => void) | undefined;
   readonly providerInstanceId: ProviderInstanceId | null;
@@ -67,6 +68,10 @@ function limitTone(left: number): UsageTone {
   return null;
 }
 
+function openUsageLimits() {
+  saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
+}
+
 /** The selected provider's limit windows, in its profile colour. Each row reads as share used. */
 export function ThreadDetailsUsage({
   environmentId,
@@ -75,8 +80,9 @@ export function ThreadDetailsUsage({
   model,
   providers,
   sources,
-}: Omit<ThreadDetailsUsageInput, "contextWindow">) {
+}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -108,6 +114,12 @@ export function ThreadDetailsUsage({
       headingId="thread-details-usage-heading"
       title={gt`Usage limits`}
       showHeading={false}
+      data-thread-details-compact-rows={
+        resolved?.kind === "stale" ||
+        (resolved?.kind === "instance" && resolved.limits.needsUsageAccess)
+          ? true
+          : undefined
+      }
     >
       <div className="mb-0.5 flex h-6 items-center gap-1 px-1 text-xs">
         <button
@@ -135,7 +147,16 @@ export function ThreadDetailsUsage({
       <div className="grid grid-cols-[4.5rem_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         {resolved?.kind === "pool" ? (
           resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
-        ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
+        ) : resolved?.kind === "stale" ? (
+          <UsageRow
+            label={gt({ context: "usage limits row label" })`Limits`}
+            fill={null}
+            tone={null}
+            value={gt`Refresh needed`}
+            tooltip={<span className="text-foreground">{gt`Refresh needed`}</span>}
+            opensUsage
+          />
+        ) : resolved?.limits.needsUsageAccess ? (
           <UsageAccessRow
             environmentId={environmentId}
             instanceId={providerInstanceId}
@@ -143,7 +164,7 @@ export function ThreadDetailsUsage({
           />
         ) : (
           resolved &&
-          (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
+          (quotas.length === 0 || limitsNotice(resolved.limits, m) === null) && (
             <InstanceRows limits={resolved.limits} now={now} color={color} />
           )
         )}
@@ -241,19 +262,21 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
   const threshold = usage.autoCompactThreshold ?? null;
+  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
-  const usedTokens = formatContextWindowTokens(usage.usedTokens);
+  const locale = useFormattingLocale();
+  const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
       title={gt`Context window`}
       showHeading={false}
+      data-thread-details-compact-rows
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
@@ -264,7 +287,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
           muted
           value={
             maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}`
+              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
               : usedTokens
           }
           ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
@@ -280,9 +303,21 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
                   {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
                 </span>
               ) : null}
+              {inputTokens !== null ? (
+                <span className="text-muted-foreground">
+                  {cachedInputTokens !== null && cachedInputTokens > 0
+                    ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} cached`
+                    : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
+                </span>
+              ) : null}
+              {outputTokens !== null ? (
+                <span className="text-muted-foreground">
+                  {gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}
+                </span>
+              ) : null}
               {threshold !== null && threshold > 0 ? (
                 <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m)}
+                  {formatContextWindowCompactionMessage(threshold, m, locale)}
                 </span>
               ) : null}
             </>
@@ -471,18 +506,23 @@ export function UsageRow({
     <Tooltip>
       <TooltipTrigger
         render={
-          opensUsage ? <Link to="/usage" {...rowProps} /> : <div tabIndex={0} {...rowProps} />
+          opensUsage ? (
+            <Link to="/usage" onClick={openUsageLimits} {...rowProps} />
+          ) : (
+            <div tabIndex={0} {...rowProps} />
+          )
         }
       >
         <span className="max-w-28 truncate text-muted-foreground group-hover:text-foreground">
           {label}
         </span>
         {fill !== null ? (
-          <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
+          <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20 forced-colors:outline">
             {fill > 0 ? (
               <span
                 className={cn(
                   "absolute inset-y-0 left-0 rounded-full",
+                  "forced-colors:bg-[Highlight]",
                   tone === "error"
                     ? "bg-error"
                     : tone === "warning"
@@ -509,7 +549,7 @@ export function UsageRow({
         <span
           className={cn(
             // Text-only rows span the bar column so they never widen the shared value column.
-            "text-end font-medium tabular-nums",
+            "text-end font-medium whitespace-nowrap tabular-nums",
             fill === null && "col-span-2",
             tone === "error"
               ? "text-error-foreground"

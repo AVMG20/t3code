@@ -16,10 +16,11 @@ The Claude provider has a **Usage URL** setting (`usageUrl`). When Claude runs t
 
 ### Usage card in thread details
 
-The card shows the profile name in its accent colour (click to open or close the usage panel above the composer), a refresh button, and bars that fill as quota is **used** (upstream shows % left), with the reset time next to each value. Window labels are shortened (`Weekly · Fable` → `Fable`). Upstream's shared-pool rows (`PoolRow`) are kept as upstream wrote them.
+The card shows the profile name in its accent colour (click to open or close the usage panel above the composer), a refresh button, and bars that fill as quota is **used**, with the reset time next to each value. Window labels are shortened (`Weekly · Fable` → `Fable`).
 
-- `apps/web/src/components/chat/ThreadDetailsUsage.tsx`: rebuilt on top of upstream's version in the Nov and Dec 2026 merges. Take upstream's file, then put back the header, `color`, `detail`, `compactWindowLabel` and the used-% `LimitRow`.
-- `apps/web/src/components/usage/UsageLimits.tsx`: "% used" instead of "% left", `shortWindowLabel`
+- `apps/web/src/components/chat/ThreadDetailsUsage.tsx`: our own layout, not upstream's collapsible per-provider groups (Dec 2026). When merging, keep ours and port upstream's API changes (the `stale` limits kind, `limitsNotice(limits, m)`, `ThreadDetailsContext` as upstream wrote it, `openUsageLimits` on usage links).
+- `apps/web/src/components/usage/UsageLimits.tsx`: upstream's file plus `shortWindowLabel`.
+- **Used, not left:** upstream added the `usageLimitsShowUsed` client setting (Dec 2026); we default it to `true` in `packages/contracts/src/settings.ts`. Mobile keeps upstream's default.
 - `apps/web/src/components/chat/useUsageLimitsPanel.ts` (`toggle`), `ChatView.tsx` (passes `environmentId` and `onToggleLimits`)
 
 ### Usage refresh
@@ -44,7 +45,7 @@ Sending a turn saves its model as the project's default for new threads. Setting
 The Changes row counts only uncommitted changes, labelled "Uncommitted". The diff panel opens on the unstaged scope, not the branch range.
 
 - `apps/web/src/components/GitActionsControl.logic.ts` (`resolveUncommittedTotals`), `GitActionsControl.tsx`
-- `apps/web/src/diffPanelStore.ts` (`DEFAULT_SELECTION`), `hooks/useProactivePanels.ts`, `chat/useRightPanelActions.ts`
+- `apps/web/src/diffPanelStore.ts`: upstream now remembers the last-picked scope (`defaultScope`, Dec 2026); we only change its initial value and fallback to `unstaged`.
 
 ### Telemetry is opt-in
 

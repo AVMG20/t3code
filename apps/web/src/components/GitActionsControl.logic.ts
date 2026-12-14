@@ -687,10 +687,6 @@ export type ChangesLineTotals = {
   readonly breakdown: PullRequestChangeBreakdown;
 };
 
-// `branchChanges ?? workingTree` treats `{0,0}` as present, so a zero branch total hid a dirty
-// working tree and the Changes row read +0 while Diff still showed the work.
-// The Diff panel's branch comparison wins when it has file stats, so a remembered base or
-// hidden whitespace reads the same in the row as in the panel.
 /** Uncommitted line totals: the working-tree preview when loaded, else the status snapshot. */
 export function resolveUncommittedTotals(
   status: VcsStatusResult | null | undefined,
@@ -715,12 +711,15 @@ export function resolveUncommittedTotals(
     insertions: status.workingTree.insertions,
     deletions: status.workingTree.deletions,
     baseRef: null,
-    breakdown: summarizeChangedFiles(
-      status.workingTree.files.map((file) => ({
-        path: file.path,
-        additions: file.insertions,
-        deletions: file.deletions,
-      })),
-    ),
+    breakdown:
+      status.workingTree.filesOmitted === true
+        ? null
+        : summarizeChangedFiles(
+            status.workingTree.files.map((file) => ({
+              path: file.path,
+              additions: file.insertions,
+              deletions: file.deletions,
+            })),
+          ),
   };
 }
