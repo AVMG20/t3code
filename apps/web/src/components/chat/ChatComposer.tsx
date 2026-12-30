@@ -2283,6 +2283,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     readsActivity: false,
+    showsLiveText: true,
     offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
@@ -4775,6 +4776,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 className={cn(
                   "relative transition-opacity duration-150",
                   composerSendHeld && "opacity-65",
+                  dictationCoversDraft && "grid grid-cols-[minmax(0,1fr)]",
                 )}
               >
                 {previewFile ? (
@@ -4787,10 +4789,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {dictationCoversDraft ? (
                   <div
                     data-chat-composer-dictation-level="true"
-                    // Reaches past the editor's inset to the footer's, so the row lines up with attach and send.
-                    className="pointer-events-none absolute inset-y-0 -inset-x-1 z-10 flex items-center sm:-inset-x-2"
+                    // Shares the editor's grid cell, so live text grows the composer as typing would.
+                    className="pointer-events-none z-10 col-start-1 row-start-1 flex min-w-0"
                   >
                     <ComposerDictationLevel
+                      size="composer"
                       ownerKey={dictationOwnerKey}
                       live={speechInput.state.phase === "recording"}
                     />
@@ -4798,7 +4801,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
                 {/* The draft keeps its place and height under the level row; only its text hides.
                     Opacity, not visibility: a hidden editor hands a thread switch's focus to Attach. */}
-                <div className={cn(dictationCoversDraft && "opacity-0")}>
+                <div className={cn(dictationCoversDraft && "col-start-1 row-start-1 opacity-0")}>
                   <ComposerContextActionsContext value={composerContextActions}>
                     <ComposerPromptEditor
                       draftKey={composerDraftTargetKey}

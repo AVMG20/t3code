@@ -43,6 +43,7 @@ export function useTextFieldSpeech(input: {
     disabled: input.disabled,
     offerSetup: false,
     readsActivity: false,
+    showsLiveText: true,
     readDraft: () => {
       const field = latest.current.textareaRef.current;
       const cursor = field?.selectionStart ?? latest.current.text.length;

@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -35,7 +36,6 @@ import { removeSpeechFillerWords } from "./fillerWords.ts";
 import {
   DEFAULT_SPEECH_MODEL_ID,
   effectiveSpeechLanguage,
-  getSpeechModel,
   SPEECH_MODELS,
   type SpeechModel,
 } from "./model.ts";
@@ -44,6 +44,7 @@ import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
+import { resolveTinyAsrLibrary, TINYASR_MODEL, tinyAsrConfig } from "./tinyasr.ts";
 
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
 
@@ -205,6 +206,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
+  const path = yield* Path.Path;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -212,6 +214,13 @@ const make = Effect.gen(function* () {
   const unsupportedReason = isSpeechPlatformSupported(platform, architecture, libc)
     ? null
     : `voice transcription is not available on ${platform}-${architecture}`;
+
+  const tinyAsrLibrary = yield* resolveTinyAsrLibrary;
+  const models =
+    tinyAsrLibrary === undefined
+      ? SPEECH_MODELS.filter(({ id }) => id !== TINYASR_MODEL.id)
+      : SPEECH_MODELS;
+  const getSpeechModel = (modelId: string) => models.find(({ id }) => id === modelId);
 
   let model: LoadedModel | undefined;
   let loadedModelId: string | undefined;
@@ -429,7 +438,13 @@ const make = Effect.gen(function* () {
     const pending = disposeModel()
       .then(() => {
         signal.throwIfAborted();
-        return loadNativeSpeechModel(modelPath, signal, undefined, acceleration, vadPath);
+        const tinyAsr =
+          tinyAsrLibrary !== undefined && definition.id === TINYASR_MODEL.id
+            ? tinyAsrConfig(tinyAsrLibrary, (filename) =>
+                path.join(path.dirname(modelPath), path.basename(filename)),
+              )
+            : undefined;
+        return loadNativeSpeechModel(modelPath, signal, undefined, acceleration, vadPath, tinyAsr);
       })
       .then(async (loaded) => {
         if (closing || signal.aborted) {
@@ -558,8 +573,8 @@ const make = Effect.gen(function* () {
     includeBenchmarks: boolean,
   ): Effect.fn.Return<SpeechModels> {
     const selected = selectedModel(settings);
-    const models = yield* Effect.forEach(
-      SPEECH_MODELS,
+    const listed = yield* Effect.forEach(
+      models,
       (definition) =>
         Effect.all([store.isReady(definition), store.linkedFrom(definition)]).pipe(
           Effect.map(([ready, linkedFrom]): EnvironmentSpeechModel => {
@@ -592,7 +607,7 @@ const make = Effect.gen(function* () {
         ),
       { concurrency: "unbounded" },
     );
-    return { models };
+    return { models: listed };
   });
 
   const freshStatus = (operation: string) =>
@@ -1069,7 +1084,7 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError((cause) => speechError("model removal", cause)));
           if (selectedModel(settings).id !== modelId) return;
           const candidates = yield* Effect.forEach(
-            SPEECH_MODELS.filter((candidate) => candidate.id !== modelId),
+            models.filter((candidate) => candidate.id !== modelId),
             (candidate) =>
               store.isReady(candidate).pipe(Effect.map((ready) => ({ candidate, ready }))),
             { concurrency: "unbounded" },
@@ -1085,7 +1100,10 @@ const make = Effect.gen(function* () {
       const linked = yield* exclusive(
         "model linking",
         store
-          .link(SPEECH_MODELS, source)
+          .link(
+            models.filter(({ files }) => files === undefined),
+            source,
+          )
           .pipe(Effect.mapError((cause) => speechError("model linking", cause))),
       );
       const first = linked[0]?.id;

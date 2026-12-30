@@ -47,6 +47,15 @@ The Changes row counts only uncommitted changes, labelled "Uncommitted". The dif
 - `apps/web/src/components/GitActionsControl.logic.ts` (`resolveUncommittedTotals`), `GitActionsControl.tsx`
 - `apps/web/src/diffPanelStore.ts`: upstream now remembers the last-picked scope (`defaultScope`, Dec 2026); we only change its initial value and fallback to `unstaged`.
 
+### TinyASR voice model and live dictation text
+
+**TinyASR English + Dutch** (78 MB, CPU only) is the default voice model. It detects which of the two is spoken, and the final text checks an early guess against the whole recording. Upstream's Handy models stay selectable; without the built library the model is hidden and Parakeet is used.
+
+- `native/tinyasr`: a cdylib around the vendored source (`vendor/tinyasr/VENDORED.md` has the commit and how to update). `vp run build:tinyasr` builds it for dev; the desktop packager builds it itself (`stageTinyAsr` in `scripts/build-desktop-artifact.ts`).
+- `apps/server/src/speech/tinyasr.ts`: the model entry, its pinned files, and an adapter with the shape of `transcribe-cpp`'s model API, so `native.ts` runs it in the same worker. To add languages, add a pack to `PACKS`.
+- `SpeechModelStore.ts` (models of several `files`), `SpeechService.ts`, `model.ts`, and `speechModelId`'s default in `packages/contracts/src/settings.ts`. Keep `catalog.json` as upstream generates it.
+- Live text while recording: `showsLiveText` in `apps/web/src/speech/useEnvironmentSpeechInput.ts` and `ComposerDictationText` in `ComposerSpeechButton.tsx`. Upstream shows only level bars. Works with any streaming model.
+
 ### Telemetry is opt-in
 
 Product analytics (PostHog via `ingest.t3.codes`) and relay connection tracing are off unless `T3CODE_TELEMETRY_ENABLED=true`. Upstream turns both on outside CI.

@@ -1,5 +1,7 @@
 import type { EnvironmentSpeechModel } from "@t3tools/contracts";
 import catalog from "./catalog.json" with { type: "json" };
+import type { ModelFile } from "./SpeechModelStore.ts";
+import { TINYASR_MODEL } from "./tinyasr.ts";
 
 export type SpeechModel = {
   readonly id: string;
@@ -9,6 +11,8 @@ export type SpeechModel = {
   readonly filename: string;
   readonly size: number;
   readonly sha256: string;
+  /** Everything a model of several files needs, its own `filename` first; `size` is their total. */
+  readonly files?: readonly ModelFile[];
   readonly languages: readonly string[];
   readonly accuracy: number;
   readonly speed: number;
@@ -20,12 +24,15 @@ export type SpeechModel = {
 };
 
 // Scores remain required by the wire schema but are not displayed.
-export const SPEECH_MODELS: readonly SpeechModel[] = catalog.models.map((model) => ({
-  ...model,
-  accuracy: 0,
-  speed: 0,
-}));
+export const SPEECH_MODELS: readonly SpeechModel[] = [TINYASR_MODEL, ...catalog.models].map(
+  (model) => ({
+    ...model,
+    accuracy: 0,
+    speed: 0,
+  }),
+);
 
+/** Used when the selected model is unknown or cannot run here. */
 export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
 export const getSpeechModel = (modelId: string): SpeechModel | undefined =>
   SPEECH_MODELS.find((model) => model.id === modelId);

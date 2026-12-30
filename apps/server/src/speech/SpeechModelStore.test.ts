@@ -242,3 +242,25 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );
+
+it.effect("is ready only with every file of a model made of several, and removes them all", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    h.bodies.current = () => Stream.succeed(bytes);
+    const parts = ["part-a.gz", "part-b.gz"].map((filename) => ({ ...h.model, filename }));
+    const model = { ...parts[0]!, size: 2 * bytes.length, files: parts };
+    yield* h.store.download(parts[0]!);
+    expect(yield* h.store.isReady(model)).toBe(false);
+    expect(yield* h.store.installedPath(model)).toBeUndefined();
+
+    const progress: number[] = [];
+    const installed = yield* h.store.download(model, {
+      onProgress: (downloaded) => progress.push(downloaded),
+    });
+    expect(progress.at(-1)).toBe(model.size);
+    expect(yield* h.store.isReady(model)).toBe(true);
+    expect(yield* h.store.installedPath(model)).toBe(installed);
+    yield* h.store.remove(model);
+    for (const part of parts) expect(yield* h.store.isReady(part)).toBe(false);
+  }).pipe(Effect.provide(dependencies)),
+);

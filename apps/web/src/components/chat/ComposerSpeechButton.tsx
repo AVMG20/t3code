@@ -1,4 +1,5 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { SpeechStreamText } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
@@ -243,18 +244,62 @@ function ComposerSpeechDownload(props: {
   );
 }
 
+/** What dictation heard so far, its newest line always in view; words that may still change are muted. */
+function ComposerDictationText(props: {
+  text: SpeechStreamText;
+  live: boolean;
+  className?: string;
+}) {
+  return (
+    // A reversed column stays scrolled to the end as text arrives; the auto margin keeps short text on top.
+    <div className={cn("flex w-full min-w-0 flex-col-reverse overflow-y-hidden", props.className)}>
+      <p
+        dir="auto"
+        className={cn(
+          "mb-auto whitespace-pre-wrap wrap-break-word text-start text-foreground",
+          !props.live && "opacity-50",
+        )}
+      >
+        {props.text.committed}
+        <span className="text-muted-foreground">{props.text.tentative}</span>
+      </p>
+    </div>
+  );
+}
+
+const heardText = (preview: SpeechStreamText | null) =>
+  preview && (preview.committed + preview.tentative).trim() ? preview : null;
+
 /**
- * While a draft records, a full row of level bars stands in for its text. It subscribes to the
- * level itself, so the editor around it does not re-render many times a second.
+ * While a draft records, a full row of level bars stands in for its text until the first words
+ * are heard, then the words do. It subscribes to the activity itself, so the editor around it does
+ * not re-render many times a second.
  */
 export function ComposerDictationLevel(props: {
   ownerKey: string;
   live: boolean;
-  /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
-  size?: "row" | "pill" | "compact";
+  /**
+   * `row` fills an empty text field and `composer` the empty composer, which grows with the words;
+   * `pill` is the short meter that floats above a draft with text. `compact` shares the controls row.
+   */
+  size?: "row" | "composer" | "pill" | "compact";
 }) {
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
-  const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
+  const { levels, preview } = useVoiceInputSessionActivity(session, props.ownerKey);
+  const text = heardText(preview);
+  if (text && props.size === "composer")
+    return (
+      <ComposerDictationText
+        text={text}
+        live={props.live}
+        // The prompt editor's own type, so nothing shifts when the transcript lands in it.
+        className="max-h-52 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
+      />
+    );
+  if (text && (props.size === undefined || props.size === "row"))
+    return (
+      <ComposerDictationText text={text} live={props.live} className="h-full py-1.5 text-sm" />
+    );
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
   return (
     <VoiceLevelLine
@@ -267,7 +312,10 @@ export function ComposerDictationLevel(props: {
           ? "h-5 w-40 shrink-0"
           : props.size === "compact"
             ? "h-5 min-w-6 flex-1"
-            : "h-8 w-full",
+            : props.size === "composer"
+              ? // Reaches past the editor's inset to the footer's, so the row lines up with attach and send.
+                "-mx-1 h-8 min-w-0 flex-1 self-center sm:-mx-2"
+              : "h-8 w-full",
         !props.live && "opacity-50",
       )}
     />
@@ -279,6 +327,15 @@ export function ComposerDictationLevel(props: {
  * composer, so the text stays readable while its transcript is on the way.
  */
 export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
+  const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const text = heardText(useVoiceInputSessionActivity(session, props.ownerKey).preview);
+  if (text)
+    return (
+      <div className="flex w-max max-w-[min(36rem,100%)] flex-col gap-1.5 rounded-xl bg-popover px-3 py-2 text-sm shadow-lg ring-1 ring-border">
+        <ComposerDictationText text={text} live={props.live} className="max-h-[4lh]" />
+        <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
+      </div>
+    );
   return (
     // The capsule is translucent; this backs it so the conversation under it does not show through.
     <div className="rounded-full bg-popover shadow-lg">

@@ -22,7 +22,10 @@ import type { SpeechModel } from "./model.ts";
 /** `filename` is the path inside the Hugging Face repository; `url` replaces that source. */
 export type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256"> & {
   readonly url?: string;
+  /** The files to install instead, for a model made of several. */
+  readonly files?: ReadonlyArray<ModelFile>;
 };
+const filesOf = (model: ModelFile) => model.files ?? [model];
 
 class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadError>()(
   "SpeechModelDownloadError",
@@ -74,7 +77,7 @@ export class SpeechModelStore extends Context.Service<
 
 const DOWNLOAD_ATTEMPTS = 3;
 const PARTIAL_FILENAME =
-  /\.(?:gguf|tar\.gz|zip)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
+  /\.(?:gguf|gz|zip)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
 
 const LINK_SEARCH_DEPTH = 5;
 const LINK_SEARCH_ENTRIES = 5_000;
@@ -295,66 +298,84 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const downloadFile = Effect.fn("SpeechModelStore.downloadFile")(function* (
+    model: ModelFile,
+    progress: SpeechModelDownloadProgress,
+  ) {
+    yield* Effect.annotateCurrentSpan({ modelId: model.id });
+    const finalPath = modelPath(model);
+    yield* fs.makeDirectory(directory, { recursive: true });
+    if (yield* verifiedPath(model, finalPath, progress.onVerificationStart)) return finalPath;
+    for (const copy of knownCopies(model)) {
+      const linked = yield* link([model], copy).pipe(Effect.orElseSucceed(() => []));
+      if (linked.length > 0) return finalPath;
+    }
+    // A fixed name lets a later download, or one after a restart, resume the bytes received.
+    const partialPath = `${finalPath}.part`;
+    const url =
+      model.url ?? `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
+    return yield* Effect.gen(function* () {
+      // Transport and disk failures resume from the partial file; a bad response does not.
+      // Only attempts that receive nothing count against the budget.
+      for (let failures = 0; ;) {
+        const offset = Number((yield* statFile(partialPath))?.size ?? 0);
+        if (offset === model.size) break;
+        const downloaded = yield* fetchInto(
+          model,
+          url,
+          partialPath,
+          offset,
+          progress.onProgress,
+        ).pipe(
+          Effect.catchIf(
+            (error) => error._tag !== "SpeechModelDownloadError",
+            (error) => Effect.succeed(error),
+          ),
+        );
+        if (downloaded === model.size) break;
+        const received = Number((yield* statFile(partialPath))?.size ?? 0);
+        failures = received > offset ? 0 : failures + 1;
+        if (failures < DOWNLOAD_ATTEMPTS) continue;
+        if (typeof downloaded === "number") break;
+        return yield* downloaded;
+      }
+      progress.onVerificationStart?.();
+      const complete = yield* expectedFile(model, partialPath);
+      if (!complete || !(yield* digestMatches(model, partialPath)))
+        return yield* new SpeechModelDownloadError({ modelId: model.id, reason: "verification" });
+      yield* fs.rename(partialPath, finalPath);
+      yield* fs.remove(`${finalPath}.source`, { force: true }).pipe(Effect.ignore);
+      // Rename changes file metadata, so record the verified file's final identity.
+      const info = yield* fs.stat(finalPath);
+      yield* fs
+        .writeFileString(`${finalPath}.verified`, identity(model, info), { mode: 0o600 })
+        .pipe(Effect.ignore);
+      return finalPath;
+    }).pipe(
+      // Bytes that do not match the catalog are discarded; an error status keeps them.
+      Effect.tapError((error) =>
+        error._tag === "SpeechModelDownloadError" && error.reason !== "status"
+          ? fs.remove(partialPath, { force: true }).pipe(Effect.ignore)
+          : Effect.void,
+      ),
+    );
+  });
+
   const download: SpeechModelStore["Service"]["download"] = Effect.fn("SpeechModelStore.download")(
     function* (model, progress = {}) {
-      yield* Effect.annotateCurrentSpan({ modelId: model.id });
-      const finalPath = modelPath(model);
-      yield* fs.makeDirectory(directory, { recursive: true });
-      if (yield* verifiedPath(model, finalPath, progress.onVerificationStart)) return finalPath;
-      for (const copy of knownCopies(model)) {
-        const linked = yield* link([model], copy).pipe(Effect.orElseSucceed(() => []));
-        if (linked.length > 0) return finalPath;
+      const paths: string[] = [];
+      let completed = 0;
+      for (const file of filesOf(model)) {
+        const offset = completed;
+        paths.push(
+          yield* downloadFile(file, {
+            ...progress,
+            onProgress: (downloaded) => progress.onProgress?.(offset + downloaded),
+          }),
+        );
+        completed += file.size;
       }
-      // A fixed name lets a later download, or one after a restart, resume the bytes received.
-      const partialPath = `${finalPath}.part`;
-      const url =
-        model.url ??
-        `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
-      return yield* Effect.gen(function* () {
-        // Transport and disk failures resume from the partial file; a bad response does not.
-        // Only attempts that receive nothing count against the budget.
-        for (let failures = 0; ;) {
-          const offset = Number((yield* statFile(partialPath))?.size ?? 0);
-          if (offset === model.size) break;
-          const downloaded = yield* fetchInto(
-            model,
-            url,
-            partialPath,
-            offset,
-            progress.onProgress,
-          ).pipe(
-            Effect.catchIf(
-              (error) => error._tag !== "SpeechModelDownloadError",
-              (error) => Effect.succeed(error),
-            ),
-          );
-          if (downloaded === model.size) break;
-          const received = Number((yield* statFile(partialPath))?.size ?? 0);
-          failures = received > offset ? 0 : failures + 1;
-          if (failures < DOWNLOAD_ATTEMPTS) continue;
-          if (typeof downloaded === "number") break;
-          return yield* downloaded;
-        }
-        progress.onVerificationStart?.();
-        const complete = yield* expectedFile(model, partialPath);
-        if (!complete || !(yield* digestMatches(model, partialPath)))
-          return yield* new SpeechModelDownloadError({ modelId: model.id, reason: "verification" });
-        yield* fs.rename(partialPath, finalPath);
-        yield* fs.remove(`${finalPath}.source`, { force: true }).pipe(Effect.ignore);
-        // Rename changes file metadata, so record the verified file's final identity.
-        const info = yield* fs.stat(finalPath);
-        yield* fs
-          .writeFileString(`${finalPath}.verified`, identity(model, info), { mode: 0o600 })
-          .pipe(Effect.ignore);
-        return finalPath;
-      }).pipe(
-        // Bytes that do not match the catalog are discarded; an error status keeps them.
-        Effect.tapError((error) =>
-          error._tag === "SpeechModelDownloadError" && error.reason !== "status"
-            ? fs.remove(partialPath, { force: true }).pipe(Effect.ignore)
-            : Effect.void,
-        ),
-      );
+      return paths[0]!;
     },
   );
 
@@ -367,22 +388,27 @@ const make = Effect.gen(function* () {
       ),
     ),
     isReady: Effect.fn("SpeechModelStore.isReady")((model) =>
-      expectedFile(model, modelPath(model)).pipe(
-        Effect.map(
-          (info) => info !== undefined && corrupt.get(modelPath(model)) !== identity(model, info),
+      Effect.forEach(filesOf(model), (file) =>
+        expectedFile(file, modelPath(file)).pipe(
+          Effect.map(
+            (info) => info !== undefined && corrupt.get(modelPath(file)) !== identity(file, info),
+          ),
         ),
-      ),
+      ).pipe(Effect.map((ready) => ready.every(Boolean))),
     ),
     installedPath: Effect.fn("SpeechModelStore.installedPath")((model) =>
-      verifiedPath(model, modelPath(model)),
+      Effect.forEach(filesOf(model), (file) => verifiedPath(file, modelPath(file))).pipe(
+        Effect.map((paths) => (paths.includes(undefined) ? undefined : paths[0])),
+      ),
     ),
     download,
     remove: Effect.fn("SpeechModelStore.remove")(function* (model) {
-      const file = modelPath(model);
-      yield* fs.remove(file, { force: true });
-      yield* fs.remove(`${file}.verified`, { force: true });
-      yield* fs.remove(`${file}.source`, { force: true });
-      yield* fs.remove(`${file}.part`, { force: true });
+      for (const file of filesOf(model).map(modelPath)) {
+        yield* fs.remove(file, { force: true });
+        yield* fs.remove(`${file}.verified`, { force: true });
+        yield* fs.remove(`${file}.source`, { force: true });
+        yield* fs.remove(`${file}.part`, { force: true });
+      }
     }),
   });
 });

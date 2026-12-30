@@ -1117,6 +1117,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
   },
+  {
+    from: "apps/desktop/prod-resources/tinyasr",
+    to: "tinyasr",
+  },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
   {
@@ -2527,6 +2531,58 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);
+  }
+});
+
+const stageTinyAsr = Effect.fn("stageTinyAsr")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const crate = path.join(input.repoRoot, "native/tinyasr");
+  const libraryName = {
+    win: "t3_tinyasr.dll",
+    mac: "libt3_tinyasr.dylib",
+    linux: "libt3_tinyasr.so",
+  }[input.platform];
+  const libraries: string[] = [];
+  for (const rustTarget of resolveResourceMonitorRustTargets(input.platform, input.arch)) {
+    const spawnCommand = yield* resolveSpawnCommand("cargo", [
+      "build",
+      "--locked",
+      "--release",
+      "--manifest-path",
+      path.join(crate, "Cargo.toml"),
+      "--target",
+      rustTarget,
+    ]);
+    yield* runCommand(
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        cwd: input.repoRoot,
+        shell: spawnCommand.shell,
+      }),
+      { label: `cargo build TinyASR (${rustTarget})`, verbose: input.verbose },
+    );
+    libraries.push(path.join(crate, "target", rustTarget, "release", libraryName));
+  }
+  const destination = path.join(input.stageResourcesDir, "tinyasr");
+  yield* fs.makeDirectory(destination, { recursive: true });
+  if (libraries.length === 1) {
+    yield* fs.copyFile(libraries[0]!, path.join(destination, libraryName));
+  } else {
+    yield* runCommand(
+      ChildProcess.make("lipo", [
+        "-create",
+        ...libraries,
+        "-output",
+        path.join(destination, libraryName),
+      ]),
+      { label: "lipo TinyASR universal library", verbose: input.verbose },
+    );
   }
 });
 
@@ -4068,6 +4124,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
   yield* stageResourceMonitor({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageTinyAsr({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

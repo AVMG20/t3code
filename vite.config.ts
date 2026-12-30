@@ -351,6 +351,7 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
+      "native/tinyasr/vendor/**",
       ".repos/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.

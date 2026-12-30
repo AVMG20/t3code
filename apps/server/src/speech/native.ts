@@ -4,10 +4,21 @@ import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 import type { SpeechStreamText } from "@t3tools/contracts";
 import { createSpeechAudio } from "./audio.ts";
+import { loadTinyAsr, type TinyAsrConfig } from "./tinyasr.ts";
 
 // Inline the small child entry so the packaged CLI does not need a separate worker artifact.
 const entry = `
 const createSpeechAudio = ${createSpeechAudio.toString()};
+const loadTinyAsr = ${loadTinyAsr.toString()};
+const loadTinyAsrModule = async (config, threads) => {
+  const { readFileSync } = await import("node:fs");
+  const { gunzipSync } = await import("node:zlib");
+  const koffiPath = findPackageJSON("koffi", baseUrl);
+  if (!koffiPath) throw new Error("The koffi package is unavailable.");
+  const koffi = createRequire(koffiPath)(dirname(koffiPath));
+  return { TranscribeModel: { load: async () =>
+    loadTinyAsr(koffi, config, (path) => gunzipSync(readFileSync(path)), threads) } };
+};
 let speech;
 let model;
 let threads;
@@ -149,7 +160,9 @@ const feed = async (pcm, final = false) => {
 process.on("message", async (message) => {
   try {
     if (message.kind === "load") {
-      speech = await loadSpeechModule(message.moduleUrl);
+      speech = message.tinyAsr
+        ? await loadTinyAsrModule(message.tinyAsr, message.nThreads)
+        : await loadSpeechModule(message.moduleUrl);
       const { TranscribeModel, getAvailableBackends } = speech;
       const device = message.acceleration.startsWith("gpu:")
         ? getAvailableBackends().find((item) =>
@@ -344,7 +357,11 @@ export async function loadNativeSpeechModel(
   moduleUrl?: string,
   acceleration = "auto",
   vadPath?: string,
+  tinyAsr?: TinyAsrConfig,
 ) {
+  // TinyASR runs on the CPU only and finds silence itself.
+  if (tinyAsr)
+    return await loadNativeSpeechModelOnce(path, signal, moduleUrl, "cpu", undefined, tinyAsr);
   try {
     return await loadNativeSpeechModelOnce(path, signal, moduleUrl, acceleration, vadPath);
   } catch (error) {
@@ -358,7 +375,8 @@ async function loadNativeSpeechModelOnce(
   signal: AbortSignal,
   moduleUrl?: string,
   acceleration = "auto",
-  vadPath?: string,
+  loadVadPath?: string,
+  tinyAsr?: TinyAsrConfig,
 ) {
   signal.throwIfAborted();
   const child = NodeChildProcess.spawn(process.execPath, speechWorkerArgs("model"), {
@@ -436,11 +454,12 @@ async function loadNativeSpeechModelOnce(
       path,
       moduleUrl,
       acceleration,
-      vadPath,
+      vadPath: loadVadPath,
+      tinyAsr,
       // The library default is a thread per core, and those threads spin while they wait on
       // each other, so a decode on a machine busy with agents slows down several times over.
       // Half the cores avoids most of that at a modest cost when the machine is idle.
-      nThreads: Math.min(cores, Math.max(2, Math.floor(cores / 2))),
+      nThreads: Math.min(tinyAsr ? 4 : cores, Math.max(2, Math.floor(cores / 2))),
     });
   } catch (error) {
     await dispose();
@@ -456,7 +475,7 @@ async function loadNativeSpeechModelOnce(
     supportsTranslation: loaded.supportsTranslation === true,
     supportsVocabulary: loaded.supportsVocabulary === true,
     begin: async (options: NativeSpeechOptions, filterSilence: boolean, vadPath?: string) => {
-      await send({ kind: "begin", options, filterSilence, vadPath });
+      await send({ kind: "begin", options, filterSilence, vadPath: tinyAsr ? undefined : vadPath });
     },
     feed: async (pcm: Float32Array) => {
       const reply = await send({ kind: "feed", pcm });
@@ -495,7 +514,13 @@ async function loadNativeSpeechModelOnce(
       filterSilence: boolean,
       vadPath?: string,
     ) => {
-      const result = await send({ kind: "transcribe", pcm, options, filterSilence, vadPath });
+      const result = await send({
+        kind: "transcribe",
+        pcm,
+        options,
+        filterSilence,
+        vadPath: tinyAsr ? undefined : vadPath,
+      });
       if (typeof result.text !== "string") throw new Error("Invalid speech process response.");
       return { text: result.text };
     },

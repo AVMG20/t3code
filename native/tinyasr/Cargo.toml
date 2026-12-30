@@ -1,0 +1,19 @@
+[package]
+name = "t3-tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "t3_tinyasr"
+crate-type = ["cdylib"]
+
+[dependencies]
+tinyasr = { path = "vendor/tinyasr", features = ["c-api"] }
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+strip = true

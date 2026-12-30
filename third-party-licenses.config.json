@@ -1,6 +1,13 @@
 {
   "customNotices": [
     {
+      "bundles": ["desktop"],
+      "license": "Apache-2.0",
+      "name": "TinyASR",
+      "sourceUrl": "https://github.com/dkaraush/tinyasr",
+      "noticeFile": "native/tinyasr/vendor/tinyasr/LICENSE"
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",
