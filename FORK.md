@@ -56,6 +56,14 @@ The Changes row counts only uncommitted changes, labelled "Uncommitted". The dif
 - `SpeechModelStore.ts` (models of several `files`), `SpeechService.ts`, `model.ts`, and `speechModelId`'s default in `packages/contracts/src/settings.ts`. Keep `catalog.json` as upstream generates it.
 - Live text while recording: `showsLiveText` in `apps/web/src/speech/useEnvironmentSpeechInput.ts` and `ComposerDictationText` in `ComposerSpeechButton.tsx`. Upstream shows only level bars. Works with any streaming model.
 
+### Voice cleanup rewrites more
+
+Upstream's transcript cleanup only fixes punctuation and keeps the wording. Ours also replaces misheard words and smooths clumsy sentences, and defaults to Claude Haiku 5.5 on low effort instead of the text generation model. It is still off until the user turns it on.
+
+- `packages/contracts/src/speech.ts` (`DEFAULT_SPEECH_POST_PROCESSING_PROMPT`) and `apps/server/src/textGeneration/TranscriptionPostProcessing.ts` (the closing reminder, which low effort needs). Run `evals/voice-cleanup` with `--provider claude` after changing either.
+- `speechPostProcessingModelSelection`'s default in `packages/contracts/src/settings.ts`, and its entry in `ATOMIC_SETTINGS_KEYS` in `apps/server/src/serverSettings.ts`.
+- `apps/server/src/speech/postProcessing.ts` gives up after 30 seconds; `ClaudeTextGeneration.ts` runs cleanup in one fixed folder, so dictations don't fill `~/.claude/projects`.
+
 ### Telemetry is opt-in
 
 Product analytics (PostHog via `ingest.t3.codes`) and relay connection tracing are off unless `T3CODE_TELEMETRY_ENABLED=true`. Upstream turns both on outside CI.

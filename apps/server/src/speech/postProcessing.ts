@@ -15,6 +15,9 @@ import { buildTranscriptionPostProcessingPrompt } from "../textGeneration/Transc
 import { applySpeechAliases } from "./customWords.ts";
 import { SpeechOperationError } from "./SpeechService.ts";
 
+// The composer stays locked while cleanup runs; past this the client inserts the raw transcript.
+const CLEANUP_TIMEOUT = "30 seconds";
+
 export class SpeechPostProcessing extends Context.Service<
   SpeechPostProcessing,
   {
@@ -41,16 +44,18 @@ const make = Effect.gen(function* () {
           DEFAULT_SPEECH_POST_PROCESSING_PROMPT;
         // Providers run in a working directory; cleanup must not read a checkout.
         const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-voice-cleanup-" });
-        const generated = yield* textGeneration.generateTranscriptionPostProcessing({
-          cwd,
-          prompt: buildTranscriptionPostProcessingPrompt(
-            instructions,
-            input.transcript,
-            input.draft,
-            input.options.speechCorrectionWord,
-          ),
-          modelSelection: resolveSpeechPostProcessingModelSelection(settings, providers),
-        });
+        const generated = yield* textGeneration
+          .generateTranscriptionPostProcessing({
+            cwd,
+            prompt: buildTranscriptionPostProcessingPrompt(
+              instructions,
+              input.transcript,
+              input.draft,
+              input.options.speechCorrectionWord,
+            ),
+            modelSelection: resolveSpeechPostProcessingModelSelection(settings, providers),
+          })
+          .pipe(Effect.timeout(CLEANUP_TIMEOUT));
         const text = generated.transcription.trim();
         return {
           text:

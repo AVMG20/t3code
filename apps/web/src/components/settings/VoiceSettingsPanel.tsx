@@ -1797,7 +1797,7 @@ export function VoiceSettingsPanel() {
         <SettingsRow
           {...setting("speech-post-processing")}
           title={gt`Clean up transcripts`}
-          description={gt`Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.`}
+          description={gt`After you stop talking, fixes misheard words and clumsy sentences. Sends the transcript and nearby draft text, never audio, to the cleanup model.`}
           control={
             <Switch
               aria-label={gt`Clean up transcripts`}

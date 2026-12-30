@@ -226,6 +226,8 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         argsMustContain: "--json-schema",
         stdinMustContain: "did anything cause this reboot",
         stdinMustNotContain: "Return only a JSON object",
+        // Claude Code keeps a projects folder for every directory it runs in.
+        cwdMustNotBe: process.cwd(),
       },
       (textGeneration) =>
         Effect.gen(function* () {

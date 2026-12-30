@@ -2,10 +2,12 @@ import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  ClaudeSettings,
   CodexSettings,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -15,6 +17,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ServerConfig from "../../apps/server/src/config.ts";
+import { makeClaudeTextGeneration } from "../../apps/server/src/textGeneration/ClaudeTextGeneration.ts";
 import { makeCodexTextGeneration } from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../../apps/server/src/textGeneration/TranscriptionPostProcessing.ts";
 import { cases } from "./cases.ts";
@@ -25,6 +28,7 @@ const { values } = NodeUtil.parseArgs({
     out: { type: "string" },
     model: { type: "string" },
     provider: { type: "string", default: "codex" },
+    effort: { type: "string" },
     baseline: { type: "string" },
     case: { type: "string" },
     samples: { type: "string", default: "3" },
@@ -39,10 +43,10 @@ if (
   !fixtures.length ||
   !Number.isSafeInteger(samples) ||
   samples < 1 ||
-  (provider !== "codex" && provider !== "opencode")
+  (provider !== "codex" && provider !== "opencode" && provider !== "claude")
 ) {
   throw new Error(
-    "Use --out <directory> --model <configured model> [--provider codex|opencode] [--case <id>] [--samples <count>].",
+    "Use --out <directory> --model <configured model> [--provider codex|opencode|claude] [--effort <level>] [--case <id>] [--samples <count>].",
   );
 }
 const Results = Schema.fromJsonString(
@@ -56,7 +60,8 @@ const Results = Schema.fromJsonString(
     }),
   ),
 );
-const decodeSettings = Schema.decodeEffect(CodexSettings);
+const decodeCodexSettings = Schema.decodeEffect(CodexSettings);
+const decodeClaudeSettings = Schema.decodeEffect(ClaudeSettings);
 const decodeResults = Schema.decodeEffect(Results);
 const encodeRows = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 await Effect.runPromise(
@@ -66,7 +71,9 @@ await Effect.runPromise(
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-eval-" });
     const service = yield* provider === "opencode"
       ? makeOpenCodeTextGeneration(cwd)
-      : makeCodexTextGeneration(yield* decodeSettings({}));
+      : provider === "claude"
+        ? makeClaudeTextGeneration(yield* decodeClaudeSettings({}))
+        : makeCodexTextGeneration(yield* decodeCodexSettings({}));
     const baseline = values.baseline
       ? yield* fs.readFileString(values.baseline).pipe(Effect.flatMap(decodeResults))
       : [];
@@ -93,19 +100,23 @@ await Effect.runPromise(
           error: previous.error,
           passed: previous.passed,
         };
-        const generated = yield* service
+        const [elapsed, generated] = yield* service
           .generateTranscriptionPostProcessing({
             cwd,
             prompt,
-            modelSelection: { instanceId: ProviderInstanceId.make(provider), model },
+            modelSelection: {
+              instanceId: ProviderInstanceId.make(provider),
+              model,
+              ...(values.effort ? { options: [{ id: "effort", value: values.effort }] } : {}),
+            },
           })
-          .pipe(Effect.result);
+          .pipe(Effect.result, Effect.timed);
         const output = Result.isSuccess(generated)
           ? { text: generated.success.transcription, passed: true }
           : { error: generated.failure.message, passed: false };
         results.push({ id: fixture.id, sample, ...output });
         yield* Effect.log(
-          `${fixture.id} sample ${sample}: ${output.passed ? "decoded" : "failed"}`,
+          `${fixture.id} sample ${sample}: ${output.passed ? "decoded" : "failed"} in ${Math.round(Duration.toMillis(elapsed))} ms`,
         );
         const first = !previous || (yield* Random.nextBoolean);
         review.push({

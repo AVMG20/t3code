@@ -220,13 +220,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     S["DecodingServices"] | Scope.Scope
   > {
     // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
-    const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
+    const fixedDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
     const workingDirectory =
-      operation === "generateThreadTitle"
-        ? yield* fileSystem.makeDirectory(titleDirectory, { recursive: true }).pipe(
-            Effect.as(titleDirectory),
+      operation === "generateThreadTitle" || operation === "generateTranscriptionPostProcessing"
+        ? yield* fileSystem.makeDirectory(fixedDirectory, { recursive: true }).pipe(
+            Effect.as(fixedDirectory),
             Effect.mapError((cause) =>
-              normalizeCliError("claude", operation, cause, "Failed to create title directory"),
+              normalizeCliError("claude", operation, cause, "Failed to create working directory"),
             ),
           )
         : cwd;

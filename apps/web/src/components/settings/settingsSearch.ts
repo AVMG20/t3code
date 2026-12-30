@@ -758,7 +758,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     searchTerms: [
       msg("Cleanup"),
-      msg("speech transcription polish clean provider prompt post-processing"),
+      msg("speech transcription polish clean fix mistakes provider prompt post-processing"),
     ],
   },
   {
